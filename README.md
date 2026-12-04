@@ -4,9 +4,7 @@
 
 **零依赖 · 数据不出门 · 自带 API Key · 单机运行**
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Node](https://img.shields.io/badge/node-%E2%89%A522.13-brightgreen.svg)](https://nodejs.org)
-[![Dependencies](https://img.shields.io/badge/dependencies-0-blue.svg)](package.json)
+MIT 许可 · Node ≥ 22.13 · 零第三方依赖
 
 ![首页](docs/shot-home.png)
 
