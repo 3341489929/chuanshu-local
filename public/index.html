@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>传书 · 本地成书工作台</title>
+<style>
+  :root{--ink:#2b2622;--sub:#8a7a68;--line:#e2d8c6;--bg:#f6f1e7;--card:#fffdf8;--accent:#8b5e3c}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  .wrap{max-width:960px;margin:0 auto;padding:28px 20px 60px}
+  h1{font-size:20px;font-weight:600;margin:0 0 4px}
+  .sub{color:var(--sub);font-size:13px;margin-bottom:22px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin-bottom:16px}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  input{flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;font:inherit}
+  button{padding:8px 14px;border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:8px;font:inherit;cursor:pointer}
+  button.ghost{background:#fff;color:var(--accent)}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line)}
+  th{color:var(--sub);font-weight:500}
+  .tag{display:inline-block;padding:1px 8px;border-radius:99px;background:#efe6d6;color:#6b5a48;font-size:12px}
+  .tag.ok{background:#e3f0e2;color:#3f6b3c}
+  .tag.warn{background:#f7e9d8;color:#8a5a20}
+  .muted{color:var(--sub);font-size:13px}
+  .ev{font-size:13px;color:#5d4f42;border-bottom:1px dashed var(--line);padding:5px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>传书 · 本地成书工作台</h1>
+  <div class="sub">全部数据只在本机 <code>app/data/</code>；DeepSeek 的 Key 也只存本地。<span id="asrState" class="tag" style="margin-left:8px">转写：检测中</span></div>
+
+  <div class="card">
+    <div class="row" style="margin-bottom:10px">
+      <strong style="font-size:14px">1. 先填 Key</strong>
+      <span id="cfgState" class="tag warn">未配置</span>
+    </div>
+    <div class="row">
+      <input id="apiKey" type="password" placeholder="DeepSeek API Key（sk-...）">
+      <button onclick="saveCfg()">保存</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <input id="passcode" type="text" placeholder="局域网口令（可选，留空=只有本机能用）">
+      <button class="ghost" onclick="savePass()">设口令</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="margin-bottom:10px"><strong style="font-size:14px">2. 客户</strong>
+      <span class="muted">点一行看它的文件</span></div>
+    <table><thead><tr><th>客户</th><th>阶段</th><th>文件</th><th>操作</th></tr></thead>
+      <tbody id="projects"></tbody></table>
+  </div>
+
+  <div class="card" id="assetCard" style="display:none">
+    <div class="row" style="margin-bottom:10px">
+      <strong style="font-size:14px">3. 文件与放行</strong>
+      <span id="curName" class="muted"></span>
+    </div>
+    <table><thead><tr><th style="width:34px"></th><th>类型</th><th>文件</th><th>大小</th><th>状态</th></tr></thead>
+      <tbody id="assets"></tbody></table>
+    <div class="row" style="margin-top:12px">
+      <button class="ghost" onclick="doClose()">结项（登记音频）</button>
+      <button class="ghost" onclick="doTranscribe()">转写</button>
+      <button class="ghost" onclick="doCompose()">写稿（切章）</button>
+      <button class="ghost" onclick="doExport()">导出打包</button>
+      <button class="ghost" onclick="doDelete('soft')">删除（7 天后真删）</button>
+      <button class="ghost" onclick="doSweep()">扫到期</button>
+      <input id="reviewer" placeholder="审稿人姓名" style="max-width:160px">
+      <button id="btnApprove" onclick="doApprove()">通过审稿 → 自动成书</button>
+    </div>
+    <div class="muted" style="margin-top:8px">机器不会自己点“通过”；这一步只能人做，做了会留记录。</div>
+  </div>
+
+  <div class="card">
+    <strong style="font-size:14px">最近发生的事</strong>
+    <div id="events" style="margin-top:8px"></div>
+  </div>
+</div>
+
+<script>
+let state = { projects: [] }, cur = null;
+
+async function api(p, opt) {
+  const r = await fetch(p, opt);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+  return j;
+}
+const fmtSize = (n) => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+const stageTag = (s) => '<span class="tag ' + (s === 'delivered' ? 'ok' : s === 'pending_review' ? 'warn' : '') + '">' + s + '</span>';
+
+async function refresh() {
+  state = await api('/api/state');
+  const a = document.getElementById('asrState');
+  if (a) {
+    a.textContent = state.asr && state.asr.ok ? '转写：可用（本机）' : '转写：不可用（可手动放 transcript.txt）';
+    a.className = 'tag ' + (state.asr && state.asr.ok ? 'ok' : 'warn');
+    a.title = (state.asr && state.asr.reason) || '';
+  }
+  document.getElementById('cfgState').textContent = state.configured ? '已配置' : '未配置';
+  document.getElementById('cfgState').className = 'tag ' + (state.configured ? 'ok' : 'warn');
+  document.getElementById('projects').innerHTML = state.projects.map((p) =>
+    `<tr><td>${p.name}<div class="muted">${p.id}</div></td><td>${stageTag(p.stage)}</td><td>${p.files}</td>
+     <td><button class="ghost" onclick="openProject('${p.id}','${p.name.replace(/'/g, '')}')">查看</button></td></tr>`).join('')
+    || '<tr><td colspan="4" class="muted">还没有客户</td></tr>';
+  document.getElementById('events').innerHTML = state.events.map((e) =>
+    `<div class="ev">${e.at} · ${e.actor} · ${e.action}${e.to_state ? ' → ' + e.to_state : ''}${e.project_id ? ' · ' + e.project_id : ''}</div>`).join('')
+    || '<div class="muted">暂无</div>';
+  if (cur) openProject(cur.id, cur.name);
+}
+
+async function openProject(id, name) {
+  cur = { id, name };
+  document.getElementById('assetCard').style.display = '';
+  document.getElementById('curName').textContent = name + ' · ' + id;
+  const { items } = await api('/api/assets?project=' + encodeURIComponent(id));
+  document.getElementById('assets').innerHTML = items.map((a) =>
+    `<tr><td><input type="checkbox" value="${a.id}"></td><td>${a.kind}</td><td>${a.rel_path.split('/').pop()}</td>
+     <td>${fmtSize(a.bytes || 0)}</td><td>${a.state}</td></tr>`).join('')
+    || '<tr><td colspan="5" class="muted">没有文件</td></tr>';
+}
+
+const checked = () => [...document.querySelectorAll('#assets input:checked')].map((x) => x.value);
+
+async function saveCfg() {
+  const apiKey = document.getElementById('apiKey').value.trim();
+  await api('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ apiKey }) });
+  document.getElementById('apiKey').value = '';
+  alert('已保存到本机（app/data/config.json）');
+  refresh();
+}
+async function savePass() {
+  const passcode = document.getElementById('passcode').value.trim();
+  await api('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ passcode }) });
+  alert(passcode ? '已设口令：局域网访问需带 X-Pass 头' : '已取消口令');
+  refresh();
+}
+async function doExport() {
+  const r = await api('/api/assets/export', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project: cur.id }) });
+  alert(`已导出 ${r.files} 个文件到：\n${r.dir}`);
+  refresh();
+}
+async function doDelete(mode) {
+  const ids = checked();
+  if (!ids.length) return alert('先勾选文件');
+  if (!confirm('确定删除选中的 ' + ids.length + ' 个文件？')) return;
+  const r = await api('/api/assets/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, mode, reason: '工作台操作' }) });
+  alert('已处理 ' + r.affected + ' 个');
+  refresh();
+}
+async function doApprove() {
+  const reviewer = document.getElementById('reviewer').value.trim();
+  if (!reviewer) return alert('请填审稿人姓名——这一步必须是人');
+  if (!confirm('确认审稿通过？通过后会自动成书。')) return;
+  try {
+    const r = await api(`/api/projects/${cur.id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reviewer, decision: 'approve', notes: '' }) });
+    alert('已通过，当前阶段：' + r.stage + '\n已生成 book/manifest.json');
+  } catch (e) { alert('没通过：' + e.message); }
+  refresh();
+}
+async function doClose() {
+  const r = await api(`/api/projects/${cur.id}/close`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  alert(`已结项：阶段 ${r.stage}\n登记音频 ${r.audio} 个${r.hint ? '\n' + r.hint : ''}`);
+  refresh();
+}
+async function doCompose() {
+  const n = prompt('切成几章？（留空=按段落自动）', '');
+  try {
+    const r = await api(`/api/projects/${cur.id}/compose`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chapters: Number(n) || 0 }) });
+    alert(`已写稿：${r.chapters} 章\n${r.file}\n现在等审稿`);
+  } catch (e) { alert('没写成：' + e.message); }
+  refresh();
+}
+async function doSweep() {
+  const r = await api('/api/assets/sweep', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ apply: false }) });
+  if (!r.due) return alert('没有到期的文件');
+  if (!confirm(`有 ${r.due} 个文件到期：\n` + r.items.map((x) => '· ' + x.file).join('\n') + '\n\n现在标记为待删（7 天后真删）？')) return;
+  const a = await api('/api/assets/sweep', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ apply: true }) });
+  alert('已标记 ' + a.affected + ' 个');
+  refresh();
+}
+refresh();
+</script>
+</body>
+</html>

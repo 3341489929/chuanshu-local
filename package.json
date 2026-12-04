@@ -1,0 +1,15 @@
+{
+  "name": "chuanshu-local",
+  "version": "0.1.0",
+  "private": true,
+  "description": "本地成书工作台：访谈资料 → 待审 → 一本能交付的书。零依赖，数据不出门。",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node server.mjs",
+    "seed": "node seed.mjs",
+    "selftest": "node selftest.mjs",
+    "build": "node build-book.mjs"
+  }
+}
